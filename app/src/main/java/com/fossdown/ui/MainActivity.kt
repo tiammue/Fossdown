@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
                     NavHost(navController = navController, startDestination = "home") {
                         composable("home") {
                             val vm: HomeViewModel = viewModel(
-                                factory = HomeViewModel.factory(app.repository)
+                                factory = HomeViewModel.factory(app, app.repository)
                             )
                             HomeScreen(
                                 viewModel = vm,

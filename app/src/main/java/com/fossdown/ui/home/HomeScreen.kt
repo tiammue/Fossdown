@@ -1,7 +1,5 @@
 package com.fossdown.ui.home
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -44,13 +43,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fossdown.R
+import com.fossdown.update.AppUpdate
 import com.fossdown.ui.components.EventProgressCard
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,10 +62,16 @@ fun HomeScreen(
     val events by viewModel.events.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
 
-    val availableUpdate = (updateState as? UpdateUiState.Available)?.update
+    val availableUpdate = when (val state = updateState) {
+        is UpdateUiState.Available -> state.update
+        is UpdateUiState.Downloading -> state.update
+        is UpdateUiState.Installing -> state.update
+        is UpdateUiState.NeedsPermission -> state.update
+        is UpdateUiState.Error -> state.update
+        else -> null
+    }
 
     Scaffold(
         topBar = {
@@ -175,13 +181,9 @@ fun HomeScreen(
                         item {
                             UpdateBanner(
                                 version = availableUpdate.versionName,
-                                onOpen = {
-                                    val url = availableUpdate.apkDownloadUrl
-                                        ?: availableUpdate.htmlUrl
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                    )
-                                }
+                                downloading = updateState is UpdateUiState.Downloading,
+                                progress = (updateState as? UpdateUiState.Downloading)?.progress,
+                                onInstall = { viewModel.installUpdate(availableUpdate) }
                             )
                         }
                     }
@@ -200,10 +202,9 @@ fun HomeScreen(
             if (events.isEmpty() && availableUpdate != null) {
                 UpdateBanner(
                     version = availableUpdate.versionName,
-                    onOpen = {
-                        val url = availableUpdate.apkDownloadUrl ?: availableUpdate.htmlUrl
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    },
+                    downloading = updateState is UpdateUiState.Downloading,
+                    progress = (updateState as? UpdateUiState.Downloading)?.progress,
+                    onInstall = { viewModel.installUpdate(availableUpdate) },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(16.dp)
@@ -212,6 +213,11 @@ fun HomeScreen(
         }
     }
 
+    UpdateDialogs(updateState = updateState, viewModel = viewModel)
+}
+
+@Composable
+private fun UpdateDialogs(updateState: UpdateUiState, viewModel: HomeViewModel) {
     when (val state = updateState) {
         is UpdateUiState.Checking -> {
             AlertDialog(
@@ -226,9 +232,7 @@ fun HomeScreen(
                 onDismissRequest = viewModel::dismissUpdateMessage,
                 title = { Text(stringResource(R.string.update_up_to_date_title)) },
                 text = {
-                    Text(
-                        stringResource(R.string.update_up_to_date_body, state.version)
-                    )
+                    Text(stringResource(R.string.update_up_to_date_body, state.version))
                 },
                 confirmButton = {
                     TextButton(onClick = viewModel::dismissUpdateMessage) {
@@ -248,60 +252,69 @@ fun HomeScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(
-                        onClick = {
-                            viewModel.dismissUpdateMessage()
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(viewModel.releasesUrl))
-                            )
+                    state.update?.let { update ->
+                        TextButton(onClick = { viewModel.installUpdate(update) }) {
+                            Text(stringResource(R.string.retry_update))
                         }
-                    ) {
-                        Text(stringResource(R.string.open_releases))
                     }
                 }
             )
         }
+        is UpdateUiState.NeedsPermission -> {
+            AlertDialog(
+                onDismissRequest = viewModel::dismissUpdateMessage,
+                title = { Text(stringResource(R.string.update_permission_title)) },
+                text = { Text(stringResource(R.string.update_permission_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.openInstallPermissionSettings()
+                            viewModel.dismissUpdateMessage()
+                        }
+                    ) {
+                        Text(stringResource(R.string.open_settings))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::dismissUpdateMessage) {
+                        Text(stringResource(R.string.ok))
+                    }
+                }
+            )
+        }
+        is UpdateUiState.Downloading -> {
+            AlertDialog(
+                onDismissRequest = {},
+                title = {
+                    Text(stringResource(R.string.update_downloading_title, state.update.versionName))
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.update_downloading_body))
+                        LinearProgressIndicator(
+                            progress = { state.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("${(state.progress * 100f).roundToInt()}%")
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+        is UpdateUiState.Installing -> {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text(stringResource(R.string.update_installing_title)) },
+                text = { Text(stringResource(R.string.update_installing_body)) },
+                confirmButton = {}
+            )
+        }
         is UpdateUiState.Available -> {
             if (state.showDialog) {
-                AlertDialog(
-                    onDismissRequest = viewModel::dismissUpdateMessage,
-                    title = {
-                        Text(
-                            stringResource(
-                                R.string.update_available_title,
-                                state.update.versionName
-                            )
-                        )
-                    },
-                    text = {
-                        Text(
-                            state.update.body?.take(280)
-                                ?: stringResource(R.string.update_available_body)
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                val url = state.update.apkDownloadUrl ?: state.update.htmlUrl
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                viewModel.dismissUpdateMessage()
-                            }
-                        ) {
-                            Text(stringResource(R.string.download_update))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(state.update.htmlUrl))
-                                )
-                                viewModel.dismissUpdateMessage()
-                            }
-                        ) {
-                            Text(stringResource(R.string.view_on_github))
-                        }
-                    }
+                UpdateAvailableDialog(
+                    update = state.update,
+                    onInstall = { viewModel.installUpdate(state.update) },
+                    onDismiss = viewModel::dismissUpdateMessage
                 )
             }
         }
@@ -310,37 +323,83 @@ fun HomeScreen(
 }
 
 @Composable
+private fun UpdateAvailableDialog(
+    update: AppUpdate,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(stringResource(R.string.update_available_title, update.versionName))
+        },
+        text = {
+            Text(
+                update.body?.take(280)
+                    ?: stringResource(R.string.update_available_body)
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onInstall) {
+                Text(stringResource(R.string.install_update))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.later))
+            }
+        }
+    )
+}
+
+@Composable
 private fun UpdateBanner(
     version: String,
-    onOpen: () -> Unit,
+    downloading: Boolean,
+    progress: Float?,
+    onInstall: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(scheme.primary.copy(alpha = 0.16f))
-            .clickable(onClick = onOpen)
+            .clickable(enabled = !downloading, onClick = onInstall)
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(
-            imageVector = Icons.Rounded.SystemUpdateAlt,
-            contentDescription = null,
-            tint = scheme.primary
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.update_available_title, version),
-                style = MaterialTheme.typography.titleMedium,
-                color = scheme.onSurface
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdateAlt,
+                contentDescription = null,
+                tint = scheme.primary
             )
-            Text(
-                text = stringResource(R.string.update_banner_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.update_available_title, version),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = if (downloading) {
+                        stringResource(R.string.update_downloading_body)
+                    } else {
+                        stringResource(R.string.update_banner_hint)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant
+                )
+            }
+        }
+        if (downloading && progress != null) {
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }

@@ -11,7 +11,7 @@ Track deadlines, habits, and milestones with day/week/hour remaining labels, cus
 - Show up to three remaining lines on the card and widget
 - Progress styles: bar, dots, circle, segments
 - Themes, accent colors, and Home screen widgets
-- In-app **Check for updates** via [GitHub Releases](https://github.com/tiammue/Fossdown/releases)
+- In-app **Check for updates** that downloads and installs from GitHub Releases without using the browser or Downloads folder
 
 ## Build
 

@@ -27,9 +27,16 @@
     <string name="update_up_to_date_body">Fossdown %1$s is the latest release.</string>
     <string name="update_failed_title">Couldn\'t check for updates</string>
     <string name="update_available_title">Update %1$s available</string>
-    <string name="update_available_body">A newer Fossdown release is on GitHub.</string>
-    <string name="update_banner_hint">Tap to download from GitHub</string>
-    <string name="download_update">Download</string>
-    <string name="view_on_github">View on GitHub</string>
-    <string name="open_releases">Open releases</string>
+    <string name="update_available_body">A newer Fossdown release is available. It will download and install inside the app.</string>
+    <string name="update_banner_hint">Tap to download and install</string>
+    <string name="install_update">Install update</string>
+    <string name="later">Later</string>
+    <string name="retry_update">Retry</string>
+    <string name="update_downloading_title">Downloading %1$s</string>
+    <string name="update_downloading_body">Downloading update into app storage…</string>
+    <string name="update_installing_title">Installing update</string>
+    <string name="update_installing_body">Confirm the system install prompt to finish.</string>
+    <string name="update_permission_title">Allow app installs</string>
+    <string name="update_permission_body">Fossdown needs permission to install updates. Enable it for this app, then try again.</string>
+    <string name="open_settings">Open settings</string>
 </resources>
