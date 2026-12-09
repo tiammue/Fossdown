@@ -92,4 +92,37 @@ class DotGridTest {
         assertTrue(abs(spec.widthPx - width) < 1f)
         assertTrue(abs(spec.heightPx - height) < 1f)
     }
+
+    @Test
+    fun smallUnitCountsDoNotCrash() {
+        for (days in 1..3) {
+            val event = ProgressEvent(
+                title = "$days-day sprint",
+                mode = EventMode.COUNTDOWN,
+                startEpochMillis = 0L,
+                endEpochMillis = TimeUnit.DAYS.toMillis(days.toLong()),
+                displayUnit = DisplayUnit.DAYS
+            )
+            val snap = ProgressCalculator.snapshot(event, TimeUnit.HOURS.toMillis(12))
+            val spec = DotGrid.buildSpec(event, snap, 300f, 120f, 3f)
+            assertEquals(days, spec.totalDots)
+            assertEquals(days, spec.columns)
+            assertEquals(1, spec.rows)
+        }
+    }
+
+    @Test
+    fun hugeUnitCountCapsAtMaxDotsAndFitsCellBounds() {
+        val event = ProgressEvent(
+            title = "Decade hourly",
+            mode = EventMode.COUNTDOWN,
+            startEpochMillis = 0L,
+            endEpochMillis = TimeUnit.DAYS.toMillis(3650),
+            displayUnit = DisplayUnit.HOURS
+        )
+        val snap = ProgressCalculator.snapshot(event, TimeUnit.DAYS.toMillis(1825))
+        val spec = DotGrid.buildSpec(event, snap, 300f, 120f, 3f)
+        assertEquals(DotGrid.MAX_DOTS, spec.totalDots)
+        assertTrue(spec.dotPx <= minOf(spec.cellWidthPx, spec.cellHeightPx))
+    }
 }

@@ -4,11 +4,10 @@
     android:minHeight="110dp"
     android:targetCellWidth="2"
     android:targetCellHeight="2"
-    android:updatePeriodMillis="900000"
+    android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_countdown"
     android:configure="com.fossdown.widget.CountdownWidgetConfigureActivity"
     android:widgetCategory="home_screen"
     android:resizeMode="horizontal|vertical"
-    android:widgetLayout="@layout/widget_countdown"
     android:previewLayout="@layout/widget_countdown_preview"
     android:description="@string/widget_description" />

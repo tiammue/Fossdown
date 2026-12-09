@@ -1,5 +1,7 @@
 package com.fossdown.ui.edit
 
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -15,14 +17,25 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
+
+private fun startOfDayMillis(millis: Long = System.currentTimeMillis()): Long {
+    return Calendar.getInstance().apply {
+        timeInMillis = millis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
 
 data class EditEventUiState(
     val id: Long = 0,
     val title: String = "",
     val mode: EventMode = EventMode.COUNTDOWN,
-    val startMillis: Long = System.currentTimeMillis(),
-    val endMillis: Long = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(30),
+    val startMillis: Long = startOfDayMillis(),
+    val endMillis: Long = startOfDayMillis() + TimeUnit.DAYS.toMillis(30),
     val hasEnd: Boolean = true,
     val allDay: Boolean = true,
     val theme: ThemeStyle = ThemeStyle.MINIMAL,
@@ -38,13 +51,51 @@ data class EditEventUiState(
     val weekDotMode: WeekDotMode = WeekDotMode.PARTIAL,
     val barRounded: Boolean = true,
     val notes: String = "",
-    val loaded: Boolean = false
-)
+    val archived: Boolean = false,
+    val notifyDayBefore: Boolean = true,
+    val notifyOnComplete: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val loaded: Boolean = false,
+    val isSaving: Boolean = false
+) {
+    val requiresEnd: Boolean
+        get() = mode != EventMode.COUNT_UP || hasEnd
+
+    val isEndBeforeStart: Boolean
+        get() = requiresEnd && endMillis <= startMillis
+
+    fun toProgressEvent(idOverride: Long = id): ProgressEvent = ProgressEvent(
+        id = idOverride,
+        title = title.trim().ifBlank { "Untitled" },
+        mode = mode,
+        startEpochMillis = startMillis,
+        endEpochMillis = if (requiresEnd) endMillis else null,
+        allDay = allDay,
+        theme = theme,
+        accentColor = accentColor,
+        backgroundColor = backgroundColor,
+        textColor = textColor,
+        displayUnit = displayUnit,
+        remainingUnits = remainingUnits.filter { it != displayUnit }.take(2),
+        weeksOneDecimal = weeksOneDecimal,
+        showIcon = showIcon,
+        iconKey = iconKey,
+        progressStyle = progressStyle,
+        weekDotMode = weekDotMode,
+        barRounded = barRounded,
+        notes = notes.trim(),
+        archived = archived,
+        notifyDayBefore = notifyDayBefore,
+        notifyOnComplete = notifyOnComplete,
+        createdAt = createdAt
+    )
+}
 
 class EditEventViewModel(
+    application: Application,
     private val repository: EventRepository,
     private val eventId: Long
-) : ViewModel() {
+) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(EditEventUiState())
     val state: StateFlow<EditEventUiState> = _state.asStateFlow()
 
@@ -64,6 +115,77 @@ class EditEventViewModel(
         _state.update(transform)
     }
 
+    fun selectMode(mode: EventMode) {
+        _state.update { s ->
+            if (mode == s.mode) return@update s
+            val now = System.currentTimeMillis()
+            when (mode) {
+                EventMode.TIMER -> {
+                    val nextStart = if (s.id <= 0L || s.allDay) now else s.startMillis
+                    val nextEnd = if (s.endMillis <= nextStart || s.allDay) {
+                        nextStart + TimeUnit.HOURS.toMillis(1)
+                    } else {
+                        s.endMillis
+                    }
+                    s.copy(
+                        mode = mode,
+                        hasEnd = true,
+                        allDay = false,
+                        startMillis = nextStart,
+                        endMillis = nextEnd,
+                        displayUnit = if (s.displayUnit == DisplayUnit.DAYS) DisplayUnit.HOURS else s.displayUnit
+                    )
+                }
+                EventMode.COUNT_UP -> {
+                    s.copy(
+                        mode = mode,
+                        hasEnd = if (s.id <= 0L) false else s.hasEnd
+                    )
+                }
+                EventMode.COUNTDOWN -> {
+                    val safeEnd = if (s.endMillis <= s.startMillis) {
+                        s.startMillis + TimeUnit.DAYS.toMillis(30)
+                    } else {
+                        s.endMillis
+                    }
+                    s.copy(
+                        mode = mode,
+                        hasEnd = true,
+                        endMillis = safeEnd
+                    )
+                }
+            }
+        }
+    }
+
+    fun setAllDay(allDay: Boolean) {
+        _state.update { s ->
+            if (!allDay) {
+                s.copy(allDay = false)
+            } else {
+                val start = startOfDayMillis(s.startMillis)
+                var end = startOfDayMillis(s.endMillis)
+                if (end <= start) {
+                    end = start + TimeUnit.DAYS.toMillis(1)
+                }
+                s.copy(allDay = true, startMillis = start, endMillis = end)
+            }
+        }
+    }
+
+    fun applyTimerDuration(durationMillis: Long) {
+        val now = System.currentTimeMillis()
+        _state.update { s ->
+            s.copy(
+                mode = EventMode.TIMER,
+                hasEnd = true,
+                allDay = false,
+                startMillis = now,
+                endMillis = now + durationMillis
+            )
+        }
+    }
+
     fun toggleRemainingUnit(unit: DisplayUnit) {
         _state.update { state ->
             if (unit == state.displayUnit) return@update state
@@ -71,7 +193,6 @@ class EditEventViewModel(
             if (unit in next) {
                 next.remove(unit)
             } else {
-                // Title row can show progress unit + 2 extras = 3 lines total.
                 if (next.size >= 2) return@update state
                 next.add(unit)
             }
@@ -80,54 +201,48 @@ class EditEventViewModel(
     }
 
     fun save(onSaved: () -> Unit) {
+        val current = _state.value
+        if (current.isSaving || current.isEndBeforeStart) return
+        _state.update { it.copy(isSaving = true) }
         viewModelScope.launch {
-            val s = _state.value
-            val event = ProgressEvent(
-                id = if (eventId > 0) eventId else 0,
-                title = s.title.ifBlank { "Untitled" },
-                mode = s.mode,
-                startEpochMillis = s.startMillis,
-                endEpochMillis = when {
-                    s.mode == EventMode.COUNT_UP && !s.hasEnd -> null
-                    else -> s.endMillis
-                },
-                allDay = s.allDay,
-                theme = s.theme,
-                accentColor = s.accentColor,
-                backgroundColor = s.backgroundColor,
-                textColor = s.textColor,
-                displayUnit = s.displayUnit,
-                remainingUnits = s.remainingUnits.filter { it != s.displayUnit }.take(2),
-                weeksOneDecimal = s.weeksOneDecimal,
-                showIcon = s.showIcon,
-                iconKey = s.iconKey,
-                progressStyle = s.progressStyle,
-                weekDotMode = s.weekDotMode,
-                barRounded = s.barRounded,
-                notes = s.notes
-            )
-            repository.save(event)
-            onSaved()
+            try {
+                val event = current.toProgressEvent(idOverride = if (eventId > 0) eventId else 0L)
+                repository.save(event)
+                onSaved()
+            } finally {
+                _state.update { it.copy(isSaving = false) }
+            }
         }
     }
 
     fun delete(onDeleted: () -> Unit) {
+        val current = _state.value
+        if (current.isSaving) return
         if (eventId <= 0) {
             onDeleted()
             return
         }
+        _state.update { it.copy(isSaving = true) }
         viewModelScope.launch {
-            repository.getById(eventId)?.let { repository.delete(it) }
-            onDeleted()
+            try {
+                repository.getById(eventId)?.let { repository.delete(it) }
+                onDeleted()
+            } finally {
+                _state.update { it.copy(isSaving = false) }
+            }
         }
     }
 
     companion object {
-        fun factory(repository: EventRepository, eventId: Long): ViewModelProvider.Factory =
+        fun factory(
+            application: Application,
+            repository: EventRepository,
+            eventId: Long
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return EditEventViewModel(repository, eventId) as T
+                    return EditEventViewModel(application, repository, eventId) as T
                 }
             }
     }
@@ -153,5 +268,9 @@ private fun ProgressEvent.toUiState() = EditEventUiState(
     progressStyle = progressStyle,
     weekDotMode = weekDotMode,
     barRounded = barRounded,
-    notes = notes
+    notes = notes,
+    archived = archived,
+    notifyDayBefore = notifyDayBefore,
+    notifyOnComplete = notifyOnComplete,
+    createdAt = createdAt
 )

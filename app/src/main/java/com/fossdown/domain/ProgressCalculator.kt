@@ -119,6 +119,16 @@ object ProgressCalculator {
         }
     }
 
+    fun needsFrequentTick(events: List<ProgressEvent>): Boolean {
+        return events.any { event ->
+            event.mode == EventMode.TIMER ||
+                event.displayUnit == DisplayUnit.HOURS ||
+                event.displayUnit == DisplayUnit.DAYS_HOURS ||
+                DisplayUnit.HOURS in event.remainingUnits ||
+                DisplayUnit.DAYS_HOURS in event.remainingUnits
+        }
+    }
+
     private fun formatDays(
         event: ProgressEvent,
         remaining: Long,
@@ -126,11 +136,16 @@ object ProgressCalculator {
         complete: Boolean
     ): String {
         if (complete && event.mode != EventMode.COUNT_UP) return "Complete"
-        val millis = if (event.mode == EventMode.COUNT_UP) elapsed else remaining
-        val days = ceil(millis / TimeUnit.DAYS.toMillis(1).toDouble()).toInt().coerceAtLeast(0)
+        val dayMs = TimeUnit.DAYS.toMillis(1).toDouble()
         return when (event.mode) {
-            EventMode.COUNT_UP -> if (days == 1) "1 day since" else "$days days since"
-            else -> if (days == 1) "1 day left" else "$days days left"
+            EventMode.COUNT_UP -> {
+                val days = floor(elapsed / dayMs).toLong().coerceAtLeast(0L)
+                if (days == 1L) "1 day since" else "$days days since"
+            }
+            else -> {
+                val days = ceil(remaining / dayMs).toLong().coerceAtLeast(0L)
+                if (days == 1L) "1 day left" else "$days days left"
+            }
         }
     }
 
@@ -150,9 +165,13 @@ object ProgressCalculator {
             val noun = if (formatted == "1.0") "week" else "weeks"
             return "$formatted $noun $suffix"
         }
-        val weeks = ceil(millis / weekMillis).toInt().coerceAtLeast(0)
+        val weeks = if (event.mode == EventMode.COUNT_UP) {
+            floor(millis / weekMillis).toLong().coerceAtLeast(0L)
+        } else {
+            ceil(millis / weekMillis).toLong().coerceAtLeast(0L)
+        }
         return when {
-            weeks == 1 -> "1 week $suffix"
+            weeks == 1L -> "1 week $suffix"
             else -> "$weeks weeks $suffix"
         }
     }
@@ -165,10 +184,15 @@ object ProgressCalculator {
     ): String {
         if (complete && event.mode != EventMode.COUNT_UP) return "Complete"
         val millis = if (event.mode == EventMode.COUNT_UP) elapsed else remaining
-        val hours = floor(millis / TimeUnit.HOURS.toMillis(1).toDouble()).toInt().coerceAtLeast(0)
+        val hourMs = TimeUnit.HOURS.toMillis(1)
+        if (event.mode != EventMode.COUNT_UP && millis in 1 until hourMs) {
+            val minutes = ceil(millis / TimeUnit.MINUTES.toMillis(1).toDouble()).toLong().coerceAtLeast(1L)
+            return if (minutes == 1L) "1 min left" else "$minutes min left"
+        }
+        val hours = floor(millis / hourMs.toDouble()).toLong().coerceAtLeast(0L)
         return when (event.mode) {
-            EventMode.COUNT_UP -> if (hours == 1) "1 hour since" else "$hours hours since"
-            else -> if (hours == 1) "1 hour left" else "$hours hours left"
+            EventMode.COUNT_UP -> if (hours == 1L) "1 hour since" else "$hours hours since"
+            else -> if (hours == 1L) "1 hour left" else "$hours hours left"
         }
     }
 
@@ -180,6 +204,11 @@ object ProgressCalculator {
     ): String {
         if (complete && event.mode != EventMode.COUNT_UP) return "Complete"
         val millis = if (event.mode == EventMode.COUNT_UP) elapsed else remaining
+        val hourMs = TimeUnit.HOURS.toMillis(1)
+        if (event.mode != EventMode.COUNT_UP && millis in 1 until hourMs) {
+            val minutes = ceil(millis / TimeUnit.MINUTES.toMillis(1).toDouble()).toLong().coerceAtLeast(1L)
+            return "${minutes}m left"
+        }
         val days = TimeUnit.MILLISECONDS.toDays(millis)
         val hours = TimeUnit.MILLISECONDS.toHours(millis) % 24
         val suffix = if (event.mode == EventMode.COUNT_UP) "since" else "left"

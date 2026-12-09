@@ -162,4 +162,55 @@ class ProgressCalculatorTest {
         )
         assertEquals("1.0 week left\n7 days left\n168 hours left", snap.remainingText)
     }
+
+    @Test
+    fun countUpPartialDayShowsZeroDaysSince() {
+        val start = 1_000_000L
+        val now = start + TimeUnit.MINUTES.toMillis(5)
+        val event = ProgressEvent(
+            title = "New habit",
+            mode = EventMode.COUNT_UP,
+            startEpochMillis = start,
+            endEpochMillis = null,
+            displayUnit = DisplayUnit.DAYS
+        )
+        val snap = ProgressCalculator.snapshot(event, now)
+        assertEquals("0 days since", snap.primaryLabel)
+    }
+
+    @Test
+    fun subHourCountdownShowsMinutesLeft() {
+        val start = 0L
+        val end = TimeUnit.HOURS.toMillis(2)
+        val now = end - TimeUnit.MINUTES.toMillis(25)
+        val hoursEvent = ProgressEvent(
+            title = "Timer",
+            mode = EventMode.TIMER,
+            startEpochMillis = start,
+            endEpochMillis = end,
+            displayUnit = DisplayUnit.HOURS
+        )
+        assertEquals("25 min left", ProgressCalculator.snapshot(hoursEvent, now).primaryLabel)
+
+        val daysHoursEvent = hoursEvent.copy(displayUnit = DisplayUnit.DAYS_HOURS)
+        assertEquals("25m left", ProgressCalculator.snapshot(daysHoursEvent, now).primaryLabel)
+    }
+
+    @Test
+    fun needsFrequentTickDetectsTimersAndHourlyUnits() {
+        val daily = ProgressEvent(
+            title = "Year",
+            mode = EventMode.COUNTDOWN,
+            startEpochMillis = 0L,
+            endEpochMillis = TimeUnit.DAYS.toMillis(365),
+            displayUnit = DisplayUnit.DAYS
+        )
+        assertFalse(ProgressCalculator.needsFrequentTick(listOf(daily)))
+        assertTrue(ProgressCalculator.needsFrequentTick(listOf(daily.copy(mode = EventMode.TIMER))))
+        assertTrue(
+            ProgressCalculator.needsFrequentTick(
+                listOf(daily.copy(remainingUnits = listOf(DisplayUnit.HOURS)))
+            )
+        )
+    }
 }

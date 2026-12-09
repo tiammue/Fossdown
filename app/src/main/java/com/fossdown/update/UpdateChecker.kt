@@ -1,11 +1,11 @@
 package com.fossdown.update
 
 import com.fossdown.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -42,6 +42,8 @@ object UpdateChecker {
             } else {
                 UpdateCheckResult.UpToDate(currentVersion)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             UpdateCheckResult.Failed(e.message ?: "Update check failed")
         }
@@ -102,18 +104,29 @@ object UpdateChecker {
     }
 
     /**
-     * Compare dotted numeric versions. Returns >0 if [a] is newer than [b].
-     * Non-numeric segments are treated as 0.
+     * Compare SemVer versions (supporting optional pre-release suffixes like `-beta.1`).
+     * Returns >0 if [a] is newer than [b].
      */
     fun compareSemVer(a: String, b: String): Int {
-        val left = normalizeVersion(a).split('.').map { it.toIntOrNull() ?: 0 }
-        val right = normalizeVersion(b).split('.').map { it.toIntOrNull() ?: 0 }
+        val leftClean = normalizeVersion(a).substringBefore('+')
+        val rightClean = normalizeVersion(b).substringBefore('+')
+        val leftCore = leftClean.substringBefore('-')
+        val rightCore = rightClean.substringBefore('-')
+        val leftPre = leftClean.substringAfter('-', "")
+        val rightPre = rightClean.substringAfter('-', "")
+
+        val left = leftCore.split('.').map { it.toIntOrNull() ?: 0 }
+        val right = rightCore.split('.').map { it.toIntOrNull() ?: 0 }
         val size = maxOf(left.size, right.size)
         for (i in 0 until size) {
             val l = left.getOrElse(i) { 0 }
             val r = right.getOrElse(i) { 0 }
             if (l != r) return l.compareTo(r)
         }
-        return 0
+        // Stable release is newer than a pre-release of the same core version.
+        if (leftPre.isEmpty() && rightPre.isEmpty()) return 0
+        if (leftPre.isEmpty()) return 1
+        if (rightPre.isEmpty()) return -1
+        return leftPre.compareTo(rightPre, ignoreCase = true)
     }
 }

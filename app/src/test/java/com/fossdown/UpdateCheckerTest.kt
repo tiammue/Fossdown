@@ -20,6 +20,9 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.compareSemVer("1.0.0", "1.0.1") < 0)
         assertEquals(0, UpdateChecker.compareSemVer("v2.0.0", "2.0.0"))
         assertTrue(UpdateChecker.compareSemVer("2.0", "1.9.9") > 0)
+        assertTrue(UpdateChecker.compareSemVer("1.2.0", "1.2.0-beta.1") > 0)
+        assertTrue(UpdateChecker.compareSemVer("1.2.1-alpha", "1.2.0") > 0)
+        assertEquals(0, UpdateChecker.compareSemVer("1.2.0+build42", "1.2.0"))
     }
 
     @Test

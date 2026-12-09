@@ -24,11 +24,12 @@ import com.fossdown.data.ProgressStyle
 import com.fossdown.data.ThemeStyle
 import com.fossdown.domain.ProgressCalculator
 import com.fossdown.domain.ProgressSnapshot
+import com.fossdown.notifications.NotificationHelper
 import com.fossdown.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 class CountdownWidgetProvider : AppWidgetProvider() {
@@ -37,7 +38,18 @@ class CountdownWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        appWidgetIds.forEach { updateAppWidget(context, appWidgetManager, it) }
+        if (appWidgetIds.isEmpty()) return
+        val pending = goAsync()
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.Default).launch {
+            try {
+                appWidgetIds.forEach { id ->
+                    updateAppWidgetSuspend(appContext, appWidgetManager, id)
+                }
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -46,10 +58,16 @@ class CountdownWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_WIDGET_REFRESH ||
-            intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE
-        ) {
-            WidgetUpdater.refreshAll(context)
+        if (intent.action == ACTION_WIDGET_REFRESH) {
+            val pending = goAsync()
+            val appContext = context.applicationContext
+            CoroutineScope(Dispatchers.Default).launch {
+                try {
+                    WidgetUpdater.refreshAllSuspend(appContext)
+                } finally {
+                    pending.finish()
+                }
+            }
         }
     }
 
@@ -59,21 +77,31 @@ class CountdownWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle?
     ) {
-        updateAppWidget(context, appWidgetManager, appWidgetId)
+        val pending = goAsync()
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.Default).launch {
+            try {
+                updateAppWidgetSuspend(appContext, appWidgetManager, appWidgetId)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     companion object {
         const val ACTION_WIDGET_REFRESH = "com.fossdown.ACTION_WIDGET_REFRESH"
 
-        fun updateAppWidget(
+        suspend fun updateAppWidgetSuspend(
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int
-        ) {
+        ) = withContext(Dispatchers.Default) {
             val eventId = WidgetPrefs.getEventId(context, appWidgetId)
             val app = context.applicationContext as? FossdownApp
             val event = if (eventId > 0L && app != null) {
-                runBlocking { app.repository.getById(eventId) }
+                withContext(Dispatchers.IO) {
+                    runCatching { app.repository.getById(eventId) }.getOrNull()
+                }
             } else {
                 null
             }
@@ -82,13 +110,24 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             val layoutId = if (isDots) R.layout.widget_countdown_dots else R.layout.widget_countdown
             val views = RemoteViews(context.packageName, layoutId)
 
-            val openApp = PendingIntent.getActivity(
+            val clickIntent = if (event == null) {
+                Intent(context, CountdownWidgetConfigureActivity::class.java).apply {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+            } else {
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(NotificationHelper.EXTRA_EVENT_ID, event.id)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+            }
+            val openPending = PendingIntent.getActivity(
                 context,
                 appWidgetId,
-                Intent(context, MainActivity::class.java),
+                clickIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            views.setOnClickPendingIntent(R.id.widget_root, openApp)
+            views.setOnClickPendingIntent(R.id.widget_root, openPending)
 
             val (widthDp, heightDp) = widgetSizeDp(context, appWidgetManager, appWidgetId)
 
@@ -102,20 +141,20 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                     heightDp = heightDp
                 )
                 appWidgetManager.updateAppWidget(appWidgetId, views)
-                return
+                return@withContext
             }
 
             if (event == null) {
                 bindCardMessage(
                     context = context,
                     views = views,
-                    title = "Missing event",
-                    primary = "Open app",
+                    title = context.getString(R.string.widget_missing_title),
+                    primary = context.getString(R.string.widget_tap_reconfigure),
                     widthDp = widthDp,
                     heightDp = heightDp
                 )
                 appWidgetManager.updateAppWidget(appWidgetId, views)
-                return
+                return@withContext
             }
 
             val snap = ProgressCalculator.snapshot(event)
@@ -145,7 +184,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                 style = ProgressStyle.BAR,
                 secondaryLineCount = 0
             )
-            applyPadding(context, views, metrics.padHDp, metrics.padVDp)
+            applyPadding(context, views, metrics.padHDp, metrics.padVDp, metrics.padVDp)
             views.setImageViewBitmap(
                 R.id.widget_bg,
                 WidgetProgressRenderer.renderCardBackground(
@@ -153,6 +192,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                     theme = ThemeStyle.MINIMAL,
                     backgroundColor = bgColor,
                     accentColor = accentColor,
+                    textColor = textColor,
                     widthDp = widthDp,
                     heightDp = heightDp,
                     padHDp = metrics.padHDp,
@@ -214,8 +254,9 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                 style = event.progressStyle,
                 secondaryLineCount = secondaryLines.size
             )
+            val topPadDp = if (event.theme == ThemeStyle.RETRO) metrics.padVDp + 10f else metrics.padVDp
 
-            applyPadding(context, views, metrics.padHDp, metrics.padVDp)
+            applyPadding(context, views, metrics.padHDp, topPadDp, metrics.padVDp)
             views.setImageViewBitmap(
                 R.id.widget_bg,
                 WidgetProgressRenderer.renderCardBackground(
@@ -223,6 +264,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                     theme = event.theme,
                     backgroundColor = bgColor,
                     accentColor = accentColor,
+                    textColor = textColor,
                     widthDp = widthDp,
                     heightDp = heightDp,
                     padHDp = metrics.padHDp,
@@ -328,13 +370,14 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             val bgColor = event.backgroundColor.toInt()
             val accentColor = event.accentColor.toInt()
             val textColor = event.textColor.toInt()
+            val retroExtraTop = if (event.theme == ThemeStyle.RETRO) 12f else 0f
             val metrics = WidgetLayoutMetrics.computeDotsMetrics(
                 widthDp = widthDp,
-                heightDp = heightDp,
+                heightDp = (heightDp - retroExtraTop).coerceAtLeast(80f),
                 remainingLineCount = snap.remainingLabels.size
             )
 
-            applyPadding(context, views, metrics.padHDp, metrics.padVDp)
+            applyPadding(context, views, metrics.padHDp, metrics.padVDp + retroExtraTop, metrics.padVDp)
             views.setImageViewBitmap(
                 R.id.widget_bg,
                 WidgetProgressRenderer.renderCardBackground(
@@ -342,6 +385,7 @@ class CountdownWidgetProvider : AppWidgetProvider() {
                     theme = event.theme,
                     backgroundColor = bgColor,
                     accentColor = accentColor,
+                    textColor = textColor,
                     widthDp = widthDp,
                     heightDp = heightDp,
                     padHDp = metrics.padHDp,
@@ -403,14 +447,26 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             "gift" -> R.drawable.ic_gift
             "plane" -> R.drawable.ic_plane
             "star" -> R.drawable.ic_star
+            "heart" -> R.drawable.ic_heart
+            "trophy" -> R.drawable.ic_trophy
+            "work" -> R.drawable.ic_work
+            "fitness" -> R.drawable.ic_fitness
+            "rocket" -> R.drawable.ic_rocket
             else -> R.drawable.ic_flag
         }
 
-        private fun applyPadding(context: Context, views: RemoteViews, padHDp: Float, padVDp: Float) {
+        private fun applyPadding(
+            context: Context,
+            views: RemoteViews,
+            padHDp: Float,
+            padTopDp: Float,
+            padBottomDp: Float
+        ) {
             val density = context.resources.displayMetrics.density
             val hPx = (padHDp * density).roundToInt()
-            val vPx = (padVDp * density).roundToInt()
-            views.setViewPadding(R.id.widget_content, hPx, vPx, hPx, vPx)
+            val topPx = (padTopDp * density).roundToInt()
+            val bottomPx = (padBottomDp * density).roundToInt()
+            views.setViewPadding(R.id.widget_content, hPx, topPx, hPx, bottomPx)
         }
 
         private fun styledText(text: String, family: String): CharSequence {
@@ -466,14 +522,21 @@ class CountdownWidgetProvider : AppWidgetProvider() {
 
 object WidgetUpdater {
     fun refreshAll(context: Context) {
-        val manager = AppWidgetManager.getInstance(context)
-        CoroutineScope(Dispatchers.Default).launch {
-            val ids = manager.getAppWidgetIds(
-                ComponentName(context, CountdownWidgetProvider::class.java)
-            )
-            ids.forEach { id ->
-                CountdownWidgetProvider.updateAppWidget(context, manager, id)
-            }
+        val appContext = context.applicationContext
+        val scope = (appContext as? FossdownApp)?.appScope ?: CoroutineScope(Dispatchers.Default)
+        scope.launch {
+            refreshAllSuspend(appContext)
+        }
+    }
+
+    suspend fun refreshAllSuspend(context: Context) {
+        val appContext = context.applicationContext
+        val manager = AppWidgetManager.getInstance(appContext) ?: return
+        val ids = manager.getAppWidgetIds(
+            ComponentName(appContext, CountdownWidgetProvider::class.java)
+        )
+        ids.forEach { id ->
+            CountdownWidgetProvider.updateAppWidgetSuspend(appContext, manager, id)
         }
     }
 }

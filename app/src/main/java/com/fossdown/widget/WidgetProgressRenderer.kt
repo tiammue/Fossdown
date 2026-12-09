@@ -31,6 +31,7 @@ object WidgetProgressRenderer {
         theme: ThemeStyle,
         backgroundColor: Int,
         accentColor: Int,
+        textColor: Int = Color.WHITE,
         widthDp: Float,
         heightDp: Float,
         padHDp: Float,
@@ -77,7 +78,7 @@ object WidgetProgressRenderer {
 
         when (theme) {
             ThemeStyle.GRID -> drawGridBackdrop(canvas, widthPx, heightPx, scale, withAlpha(accentColor, 0.18f))
-            ThemeStyle.RETRO -> drawRetroChrome(canvas, widthPx, heightPx, scale, padHDp, padVDp)
+            ThemeStyle.RETRO -> drawRetroChrome(canvas, widthPx, heightPx, scale, padHDp, padVDp, textColor)
             else -> Unit
         }
         canvas.restore()
@@ -156,6 +157,9 @@ object WidgetProgressRenderer {
 
         val filled = width * progress
         if (filled > 0f) {
+            val clipPath = Path().apply { addRoundRect(bounds, radius, radius, Path.Direction.CW) }
+            canvas.save()
+            canvas.clipPath(clipPath)
             when (theme) {
                 ThemeStyle.AQUA -> {
                     paint.shader = LinearGradient(
@@ -185,6 +189,7 @@ object WidgetProgressRenderer {
                     canvas.drawRoundRect(RectF(0f, top, filled, top + barHeight), radius, radius, paint)
                 }
             }
+            canvas.restore()
         }
         return bitmap
     }
@@ -276,21 +281,16 @@ object WidgetProgressRenderer {
         for (i in 0 until SEGMENT_COUNT) {
             val left = i * (segmentWidth + gap)
             val fill = (filled - i).coerceIn(0f, 1f)
+            val segRect = RectF(left, top, left + segmentWidth, top + barHeight)
             paint.color = track
-            canvas.drawRoundRect(
-                RectF(left, top, left + segmentWidth, top + barHeight),
-                radius,
-                radius,
-                paint
-            )
+            canvas.drawRoundRect(segRect, radius, radius, paint)
             if (fill > 0f) {
+                val clipPath = Path().apply { addRoundRect(segRect, radius, radius, Path.Direction.CW) }
+                canvas.save()
+                canvas.clipPath(clipPath)
                 paint.color = accent
-                canvas.drawRoundRect(
-                    RectF(left, top, left + segmentWidth * fill, top + barHeight),
-                    radius,
-                    radius,
-                    paint
-                )
+                canvas.drawRect(left, top, left + segmentWidth * fill, top + barHeight, paint)
+                canvas.restore()
             }
         }
         return bitmap
@@ -326,13 +326,14 @@ object WidgetProgressRenderer {
         heightPx: Int,
         scale: Float,
         padHDp: Float,
-        padVDp: Float
+        padVDp: Float,
+        textColor: Int
     ) {
-        val dotSize = 10f * scale
+        val dotSize = 8f * scale
         val dotRadius = dotSize / 2f
-        val dotGap = 6f * scale
+        val dotGap = 5f * scale
         val rightEdge = widthPx - padHDp * scale
-        val cy = padVDp * scale + dotRadius
+        val cy = (padVDp * 0.55f).coerceAtLeast(8f) * scale + dotRadius
         val colors = intArrayOf(0xFF27C93F.toInt(), 0xFFFFBD2E.toInt(), 0xFFFF5F56.toInt())
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         colors.forEachIndexed { index, color ->
@@ -344,7 +345,7 @@ object WidgetProgressRenderer {
         val strokeWidth = 2f * scale
         val inset = strokeWidth / 2f
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = withAlpha(Color.WHITE, 0.15f)
+            color = withAlpha(textColor, 0.18f)
             style = Paint.Style.STROKE
             this.strokeWidth = strokeWidth
             pathEffect = DashPathEffect(floatArrayOf(8f * scale, 6f * scale), 0f)

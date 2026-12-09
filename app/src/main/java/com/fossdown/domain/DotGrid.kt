@@ -36,6 +36,7 @@ object DotGrid {
     private const val DOT_FILL = 0.62f
     private const val MIN_COLUMNS = 4
     private const val MAX_COLUMNS = 28
+    const val MAX_DOTS = 400
 
     fun unitMillis(displayUnit: DisplayUnit): Long = when (displayUnit) {
         DisplayUnit.WEEKS -> TimeUnit.DAYS.toMillis(7)
@@ -47,23 +48,34 @@ object DotGrid {
 
     fun unitCounts(event: ProgressEvent, snapshot: ProgressSnapshot): Pair<Int, Int> {
         val unitMs = unitMillis(event.displayUnit)
-        val total = max(1, ceil(snapshot.totalMillis / unitMs.toDouble()).toInt())
-        val elapsed = min(total, max(0, (snapshot.elapsedMillis / unitMs).toInt()))
+        val totalLong = max(1L, ceil(snapshot.totalMillis / unitMs.toDouble()).toLong())
+        val total = totalLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val elapsedLong = max(0L, snapshot.elapsedMillis / unitMs)
+        val elapsed = min(total.toLong(), elapsedLong).toInt()
         return total to elapsed
     }
 
     fun remainingUnits(event: ProgressEvent, snapshot: ProgressSnapshot): Int {
         val unitMs = unitMillis(event.displayUnit).toDouble()
-        return ceil(snapshot.remainingMillis / unitMs).toInt().coerceAtLeast(0)
+        return ceil(snapshot.remainingMillis / unitMs).toLong()
+            .coerceIn(0L, Int.MAX_VALUE.toLong())
+            .toInt()
     }
 
     fun buildFills(event: ProgressEvent, snapshot: ProgressSnapshot): List<Float> {
         if (event.displayUnit != DisplayUnit.WEEKS) {
             val (total, filled) = unitCounts(event, snapshot)
+            if (total > MAX_DOTS) {
+                return buildScaledFills(MAX_DOTS, snapshot.progressFraction)
+            }
             return List(total) { index -> if (index < filled) 1f else 0f }
         }
         val weekMs = TimeUnit.DAYS.toMillis(7)
-        val totalWeeks = max(1, ceil(snapshot.totalMillis / weekMs.toDouble()).toInt())
+        val totalWeeksLong = max(1L, ceil(snapshot.totalMillis / weekMs.toDouble()).toLong())
+        if (totalWeeksLong > MAX_DOTS) {
+            return buildScaledFills(MAX_DOTS, snapshot.progressFraction)
+        }
+        val totalWeeks = totalWeeksLong.toInt()
         val elapsed = snapshot.elapsedMillis.coerceIn(0L, snapshot.totalMillis)
         val completeWeeks = min(totalWeeks, (elapsed / weekMs).toInt())
         val elapsedInWeek = (elapsed % weekMs).toDouble()
@@ -80,6 +92,19 @@ object DotGrid {
                         else -> 0f
                     }
                 }
+            }
+        }
+    }
+
+    private fun buildScaledFills(count: Int, progressFraction: Float): List<Float> {
+        val exactFilled = progressFraction.coerceIn(0f, 1f) * count
+        val complete = exactFilled.toInt().coerceIn(0, count)
+        val partial = (exactFilled - complete).coerceIn(0f, 1f)
+        return List(count) { index ->
+            when {
+                index < complete -> 1f
+                index == complete && complete < count -> partial
+                else -> 0f
             }
         }
     }
@@ -125,19 +150,24 @@ object DotGrid {
         val height = heightPx.coerceAtLeast(1f)
         val cellW = width / columns
         val cellH = height / rows
-        val dot = min(cellW, cellH) * DOT_FILL
+        val maxDot = min(cellW, cellH) * 0.85f
+        val dot = (min(cellW, cellH) * DOT_FILL)
+            .coerceAtLeast(1.5f * density)
+            .coerceAtMost(maxDot)
         return DotGridSpec(
             columns = columns,
             rows = rows,
             cells = cells,
             cellWidthPx = cellW,
             cellHeightPx = cellH,
-            dotPx = dot.coerceAtLeast(2f * density)
+            dotPx = dot
         )
     }
 
     private fun chooseColumns(units: Int, aspect: Float): Int {
+        val maxCols = min(MAX_COLUMNS, units.coerceAtLeast(1))
+        val minCols = min(MIN_COLUMNS, maxCols)
         val target = sqrt(units * aspect.toDouble()).roundToInt()
-        return target.coerceIn(MIN_COLUMNS, min(MAX_COLUMNS, units.coerceAtLeast(1)))
+        return target.coerceIn(minCols, maxCols)
     }
 }

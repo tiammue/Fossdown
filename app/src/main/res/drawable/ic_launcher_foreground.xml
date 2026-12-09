@@ -4,16 +4,26 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Progress track -->
     <path
-        android:fillColor="#1A1A1A"
-        android:pathData="M0,0h108v108h-108z" />
+        android:fillColor="#33FFFFFF"
+        android:pathData="M28,68h52c2.2,0 4,1.8 4,4s-1.8,4 -4,4H28c-2.2,0 -4,-1.8 -4,-4s1.8,-4 4,-4z" />
+    <!-- Filled progress bar -->
     <path
         android:fillColor="#7CFFB2"
-        android:pathData="M24,70h60v8h-60z" />
+        android:pathData="M28,68h34c2.2,0 4,1.8 4,4s-1.8,4 -4,4H28c-2.2,0 -4,-1.8 -4,-4s1.8,-4 4,-4z" />
+    <!-- Top headline bar -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M24,46h36v8h-36z" />
+        android:pathData="M28,48h30c2.2,0 4,1.8 4,4s-1.8,4 -4,4H28c-2.2,0 -4,-1.8 -4,-4s1.8,-4 4,-4z" />
+    <!-- Countdown dot cluster -->
     <path
         android:fillColor="#7CFFB2"
-        android:pathData="M28,30c0,-2.2 1.8,-4 4,-4h8c2.2,0 4,1.8 4,4v40h-16z" />
+        android:pathData="M34,34m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path
+        android:fillColor="#7CFFB2"
+        android:pathData="M50,34m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path
+        android:fillColor="#4D7CFFB2"
+        android:pathData="M66,34m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
 </vector>
