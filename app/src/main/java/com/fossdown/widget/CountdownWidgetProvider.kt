@@ -6,15 +6,22 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.TypefaceSpan
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import com.fossdown.FossdownApp
 import com.fossdown.R
 import com.fossdown.data.ProgressEvent
 import com.fossdown.data.ProgressStyle
-import com.fossdown.domain.DotGrid
+import com.fossdown.data.ThemeStyle
 import com.fossdown.domain.ProgressCalculator
 import com.fossdown.domain.ProgressSnapshot
 import com.fossdown.ui.MainActivity
@@ -22,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlin.math.roundToInt
 
 class CountdownWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -63,7 +71,16 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val eventId = WidgetPrefs.getEventId(context, appWidgetId)
-            val views = RemoteViews(context.packageName, R.layout.widget_countdown)
+            val app = context.applicationContext as? FossdownApp
+            val event = if (eventId > 0L && app != null) {
+                runBlocking { app.repository.getById(eventId) }
+            } else {
+                null
+            }
+
+            val isDots = event?.progressStyle == ProgressStyle.DOTS
+            val layoutId = if (isDots) R.layout.widget_countdown_dots else R.layout.widget_countdown
+            val views = RemoteViews(context.packageName, layoutId)
 
             val openApp = PendingIntent.getActivity(
                 context,
@@ -73,188 +90,376 @@ class CountdownWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, openApp)
 
+            val (widthDp, heightDp) = widgetSizeDp(context, appWidgetManager, appWidgetId)
+
             if (eventId <= 0L) {
-                bindPlaceholder(context, appWidgetManager, appWidgetId, views)
+                bindCardMessage(
+                    context = context,
+                    views = views,
+                    title = context.getString(R.string.app_name),
+                    primary = context.getString(R.string.widget_tap_configure),
+                    widthDp = widthDp,
+                    heightDp = heightDp
+                )
                 appWidgetManager.updateAppWidget(appWidgetId, views)
                 return
             }
 
-            val app = context.applicationContext as? FossdownApp
-            val event = if (app != null) {
-                runBlocking { app.repository.getById(eventId) }
-            } else null
-
             if (event == null) {
-                views.setTextViewText(R.id.widget_title, "Missing event")
-                bindRemainingLines(
-                    views,
-                    listOf("Open app"),
-                    context.getColor(R.color.widget_muted_text)
-                )
-                views.setViewVisibility(R.id.widget_icon, View.GONE)
-                setProgressVisual(
-                    context,
-                    appWidgetManager,
-                    appWidgetId,
-                    views,
-                    style = ProgressStyle.BAR,
-                    fraction = 0f,
-                    accentColor = context.getColor(R.color.widget_default_accent),
-                    textColor = context.getColor(R.color.widget_default_text),
-                    rounded = true,
-                    event = null,
-                    snapshot = null,
-                    centerLabel = "",
-                    remainingLineCount = 1
+                bindCardMessage(
+                    context = context,
+                    views = views,
+                    title = "Missing event",
+                    primary = "Open app",
+                    widthDp = widthDp,
+                    heightDp = heightDp
                 )
                 appWidgetManager.updateAppWidget(appWidgetId, views)
                 return
             }
 
             val snap = ProgressCalculator.snapshot(event)
-            bindEvent(context, appWidgetManager, appWidgetId, views, event, snap)
+            if (isDots) {
+                bindDotsEvent(context, views, event, snap, widthDp, heightDp)
+            } else {
+                bindCardEvent(context, views, event, snap, widthDp, heightDp)
+            }
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
 
-        private fun bindPlaceholder(
+        private fun bindCardMessage(
             context: Context,
-            appWidgetManager: AppWidgetManager,
-            appWidgetId: Int,
-            views: RemoteViews
+            views: RemoteViews,
+            title: String,
+            primary: String,
+            widthDp: Float,
+            heightDp: Float
         ) {
-            views.setTextViewText(R.id.widget_title, context.getString(R.string.app_name))
-            bindRemainingLines(
-                views,
-                listOf(context.getString(R.string.widget_tap_configure)),
-                context.getColor(R.color.widget_muted_text)
+            val bgColor = context.getColor(R.color.widget_default_bg)
+            val accentColor = context.getColor(R.color.widget_default_accent)
+            val textColor = context.getColor(R.color.widget_default_text)
+            val metrics = WidgetLayoutMetrics.computeCardMetrics(
+                widthDp = widthDp,
+                heightDp = heightDp,
+                theme = ThemeStyle.MINIMAL,
+                style = ProgressStyle.BAR,
+                secondaryLineCount = 0
+            )
+            applyPadding(context, views, metrics.padHDp, metrics.padVDp)
+            views.setImageViewBitmap(
+                R.id.widget_bg,
+                WidgetProgressRenderer.renderCardBackground(
+                    context = context,
+                    theme = ThemeStyle.MINIMAL,
+                    backgroundColor = bgColor,
+                    accentColor = accentColor,
+                    widthDp = widthDp,
+                    heightDp = heightDp,
+                    padHDp = metrics.padHDp,
+                    padVDp = metrics.padVDp
+                )
             )
             views.setViewVisibility(R.id.widget_icon, View.GONE)
-            setProgressVisual(
-                context,
-                appWidgetManager,
-                appWidgetId,
-                views,
-                style = ProgressStyle.BAR,
-                fraction = 0f,
-                accentColor = context.getColor(R.color.widget_default_accent),
-                textColor = context.getColor(R.color.widget_default_text),
-                rounded = true,
-                event = null,
-                snapshot = null,
-                centerLabel = "",
-                remainingLineCount = 1
+            views.setTextViewText(R.id.widget_title, title)
+            views.setTextColor(R.id.widget_title, withAlpha(textColor, 0.9f))
+            views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, metrics.titleSp)
+
+            val primarySp = fitTextSizeSp(
+                context = context,
+                text = primary,
+                targetSp = metrics.primarySp,
+                minSp = 15f,
+                maxWidthDp = metrics.contentWidthDp,
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            )
+            views.setTextViewText(R.id.widget_primary, primary)
+            views.setTextColor(R.id.widget_primary, textColor)
+            views.setTextViewTextSize(R.id.widget_primary, TypedValue.COMPLEX_UNIT_SP, primarySp)
+
+            views.setViewVisibility(R.id.widget_secondary1, View.GONE)
+            views.setViewVisibility(R.id.widget_secondary2, View.GONE)
+            views.setViewVisibility(R.id.widget_progress_circle, View.GONE)
+            views.setViewVisibility(R.id.widget_progress_bar, View.VISIBLE)
+            views.setImageViewBitmap(
+                R.id.widget_progress_bar,
+                WidgetProgressRenderer.render(
+                    context = context,
+                    style = ProgressStyle.BAR,
+                    fraction = 0f,
+                    accentColor = accentColor,
+                    theme = ThemeStyle.MINIMAL,
+                    rounded = true,
+                    widthDp = metrics.contentWidthDp,
+                    heightDp = WidgetLayoutMetrics.BAR_HEIGHT_DP
+                )
             )
         }
 
-        private fun bindEvent(
+        private fun bindCardEvent(
             context: Context,
-            appWidgetManager: AppWidgetManager,
-            appWidgetId: Int,
             views: RemoteViews,
             event: ProgressEvent,
-            snap: ProgressSnapshot
+            snap: ProgressSnapshot,
+            widthDp: Float,
+            heightDp: Float
         ) {
-            val text = event.textColor.toInt()
-            val muted = Color.argb(
-                200,
-                Color.red(text),
-                Color.green(text),
-                Color.blue(text)
-            )
-            views.setInt(R.id.widget_root, "setBackgroundColor", event.backgroundColor.toInt())
-            views.setTextViewText(R.id.widget_title, event.title)
-            views.setTextColor(R.id.widget_title, text)
-            bindRemainingLines(views, snap.remainingLabels, muted)
-            views.setViewVisibility(
-                R.id.widget_icon,
-                if (event.showIcon) View.VISIBLE else View.GONE
+            val bgColor = event.backgroundColor.toInt()
+            val accentColor = event.accentColor.toInt()
+            val textColor = event.textColor.toInt()
+            val secondaryLines = WidgetLayoutMetrics.secondaryLines(snap)
+            val metrics = WidgetLayoutMetrics.computeCardMetrics(
+                widthDp = widthDp,
+                heightDp = heightDp,
+                theme = event.theme,
+                style = event.progressStyle,
+                secondaryLineCount = secondaryLines.size
             )
 
-            setProgressVisual(
-                context = context,
-                appWidgetManager = appWidgetManager,
-                appWidgetId = appWidgetId,
-                views = views,
-                style = event.progressStyle,
-                fraction = snap.progressFraction,
-                accentColor = event.accentColor.toInt(),
-                textColor = text,
-                rounded = event.barRounded,
-                event = event,
-                snapshot = snap,
-                centerLabel = DotGrid.remainingUnits(event, snap).toString(),
-                remainingLineCount = snap.remainingLabels.size.coerceIn(1, 3)
+            applyPadding(context, views, metrics.padHDp, metrics.padVDp)
+            views.setImageViewBitmap(
+                R.id.widget_bg,
+                WidgetProgressRenderer.renderCardBackground(
+                    context = context,
+                    theme = event.theme,
+                    backgroundColor = bgColor,
+                    accentColor = accentColor,
+                    widthDp = widthDp,
+                    heightDp = heightDp,
+                    padHDp = metrics.padHDp,
+                    padVDp = metrics.padVDp
+                )
             )
+
+            bindIcon(views, event, accentColor)
+
+            val titleFont = if (event.theme == ThemeStyle.RETRO) "monospace" else "sans-serif"
+            views.setTextViewText(R.id.widget_title, styledText(event.title, titleFont))
+            views.setTextColor(R.id.widget_title, withAlpha(textColor, 0.9f))
+            views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, metrics.titleSp)
+
+            val primaryFont = when (event.theme) {
+                ThemeStyle.SWISS -> "serif"
+                ThemeStyle.RETRO -> "monospace"
+                else -> "sans-serif"
+            }
+            val primaryTypeface = when (event.theme) {
+                ThemeStyle.SWISS -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                ThemeStyle.RETRO -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                else -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val primarySp = fitTextSizeSp(
+                context = context,
+                text = snap.primaryLabel,
+                targetSp = metrics.primarySp,
+                minSp = 16f,
+                maxWidthDp = metrics.contentWidthDp,
+                typeface = primaryTypeface
+            )
+            views.setTextViewText(R.id.widget_primary, styledText(snap.primaryLabel, primaryFont))
+            views.setTextColor(R.id.widget_primary, textColor)
+            views.setTextViewTextSize(R.id.widget_primary, TypedValue.COMPLEX_UNIT_SP, primarySp)
+
+            val secondaryColor = withAlpha(textColor, 0.7f)
+            val secondaryIds = intArrayOf(R.id.widget_secondary1, R.id.widget_secondary2)
+            secondaryIds.forEachIndexed { index, id ->
+                val label = secondaryLines.getOrNull(index)
+                if (label.isNullOrBlank()) {
+                    views.setViewVisibility(id, View.GONE)
+                    views.setTextViewText(id, "")
+                } else {
+                    val fittedSp = fitTextSizeSp(
+                        context = context,
+                        text = label,
+                        targetSp = metrics.secondarySp,
+                        minSp = 12f,
+                        maxWidthDp = metrics.contentWidthDp,
+                        typeface = Typeface.SANS_SERIF
+                    )
+                    views.setViewVisibility(id, View.VISIBLE)
+                    views.setTextViewText(id, label)
+                    views.setTextColor(id, secondaryColor)
+                    views.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, fittedSp)
+                }
+            }
+
+            if (event.progressStyle == ProgressStyle.CIRCLE) {
+                views.setViewVisibility(R.id.widget_progress_bar, View.GONE)
+                views.setViewVisibility(R.id.widget_progress_circle, View.VISIBLE)
+                views.setImageViewBitmap(
+                    R.id.widget_progress_circle,
+                    WidgetProgressRenderer.render(
+                        context = context,
+                        style = ProgressStyle.CIRCLE,
+                        fraction = snap.progressFraction,
+                        accentColor = accentColor,
+                        theme = event.theme,
+                        rounded = event.barRounded,
+                        widthDp = metrics.circleDp,
+                        heightDp = metrics.circleDp
+                    )
+                )
+            } else {
+                views.setViewVisibility(R.id.widget_progress_circle, View.GONE)
+                views.setViewVisibility(R.id.widget_progress_bar, View.VISIBLE)
+                views.setImageViewBitmap(
+                    R.id.widget_progress_bar,
+                    WidgetProgressRenderer.render(
+                        context = context,
+                        style = event.progressStyle,
+                        fraction = snap.progressFraction,
+                        accentColor = accentColor,
+                        theme = event.theme,
+                        rounded = event.barRounded,
+                        widthDp = metrics.contentWidthDp,
+                        heightDp = WidgetLayoutMetrics.BAR_HEIGHT_DP
+                    )
+                )
+            }
         }
 
-        private fun bindRemainingLines(views: RemoteViews, labels: List<String>, color: Int) {
+        private fun bindDotsEvent(
+            context: Context,
+            views: RemoteViews,
+            event: ProgressEvent,
+            snap: ProgressSnapshot,
+            widthDp: Float,
+            heightDp: Float
+        ) {
+            val bgColor = event.backgroundColor.toInt()
+            val accentColor = event.accentColor.toInt()
+            val textColor = event.textColor.toInt()
+            val metrics = WidgetLayoutMetrics.computeDotsMetrics(
+                widthDp = widthDp,
+                heightDp = heightDp,
+                remainingLineCount = snap.remainingLabels.size
+            )
+
+            applyPadding(context, views, metrics.padHDp, metrics.padVDp)
+            views.setImageViewBitmap(
+                R.id.widget_bg,
+                WidgetProgressRenderer.renderCardBackground(
+                    context = context,
+                    theme = event.theme,
+                    backgroundColor = bgColor,
+                    accentColor = accentColor,
+                    widthDp = widthDp,
+                    heightDp = heightDp,
+                    padHDp = metrics.padHDp,
+                    padVDp = metrics.padVDp
+                )
+            )
+
+            bindIcon(views, event, accentColor)
+
+            val titleFont = if (event.theme == ThemeStyle.RETRO) "monospace" else "sans-serif"
+            views.setTextViewText(R.id.widget_title, styledText(event.title, titleFont))
+            views.setTextColor(R.id.widget_title, textColor)
+            views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, metrics.titleSp)
+
             val lineIds = intArrayOf(R.id.widget_line1, R.id.widget_line2, R.id.widget_line3)
             lineIds.forEachIndexed { index, id ->
-                val label = labels.getOrNull(index)
+                val label = snap.remainingLabels.getOrNull(index)
                 if (label.isNullOrBlank()) {
                     views.setViewVisibility(id, View.GONE)
                     views.setTextViewText(id, "")
                 } else {
                     views.setViewVisibility(id, View.VISIBLE)
                     views.setTextViewText(id, label)
-                    views.setTextColor(id, color)
+                    views.setTextColor(
+                        id,
+                        withAlpha(textColor, if (index == 0) 0.72f else 0.55f)
+                    )
+                    views.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, metrics.lineSp)
                 }
             }
-        }
 
-        private fun setProgressVisual(
-            context: Context,
-            appWidgetManager: AppWidgetManager,
-            appWidgetId: Int,
-            views: RemoteViews,
-            style: ProgressStyle,
-            fraction: Float,
-            accentColor: Int,
-            textColor: Int,
-            rounded: Boolean,
-            event: ProgressEvent?,
-            snapshot: ProgressSnapshot?,
-            centerLabel: String,
-            remainingLineCount: Int
-        ) {
-            val (widthDp, heightDp) = widgetSizeDp(appWidgetManager, appWidgetId)
-            val contentWidth = (widthDp - 24f).coerceAtLeast(80f)
-            // Header shares a row with remaining lines (up to 3); reserve ~14dp per line.
-            val headerReserve = (18f + remainingLineCount * 14f).coerceAtLeast(32f)
-            val contentHeight = (heightDp - 24f - headerReserve).coerceAtLeast(40f)
             val bitmap = WidgetProgressRenderer.render(
                 context = context,
-                style = style,
-                fraction = fraction,
+                style = ProgressStyle.DOTS,
+                fraction = snap.progressFraction,
                 accentColor = accentColor,
-                textColor = textColor,
-                rounded = rounded,
-                widthDp = contentWidth,
-                heightDp = contentHeight,
+                theme = event.theme,
+                rounded = event.barRounded,
+                widthDp = metrics.gridWidthDp,
+                heightDp = metrics.gridHeightDp,
                 event = event,
-                snapshot = snapshot,
-                centerLabel = centerLabel
+                snapshot = snap
             )
             views.setImageViewBitmap(R.id.widget_progress_visual, bitmap)
         }
 
+        private fun bindIcon(views: RemoteViews, event: ProgressEvent, accentColor: Int) {
+            if (event.showIcon) {
+                views.setViewVisibility(R.id.widget_icon, View.VISIBLE)
+                views.setImageViewResource(R.id.widget_icon, iconResForKey(event.iconKey))
+                views.setInt(R.id.widget_icon, "setColorFilter", accentColor)
+            } else {
+                views.setViewVisibility(R.id.widget_icon, View.GONE)
+            }
+        }
+
+        private fun iconResForKey(key: String): Int = when (key) {
+            "calendar" -> R.drawable.ic_calendar
+            "gift" -> R.drawable.ic_gift
+            "plane" -> R.drawable.ic_plane
+            "star" -> R.drawable.ic_star
+            else -> R.drawable.ic_flag
+        }
+
+        private fun applyPadding(context: Context, views: RemoteViews, padHDp: Float, padVDp: Float) {
+            val density = context.resources.displayMetrics.density
+            val hPx = (padHDp * density).roundToInt()
+            val vPx = (padVDp * density).roundToInt()
+            views.setViewPadding(R.id.widget_content, hPx, vPx, hPx, vPx)
+        }
+
+        private fun styledText(text: String, family: String): CharSequence {
+            if (family == "sans-serif") return text
+            return SpannableString(text).apply {
+                setSpan(TypefaceSpan(family), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+
+        private fun fitTextSizeSp(
+            context: Context,
+            text: String,
+            targetSp: Float,
+            minSp: Float,
+            maxWidthDp: Float,
+            typeface: Typeface
+        ): Float {
+            if (text.isBlank()) return targetSp
+            val metrics = context.resources.displayMetrics
+            val availablePx = maxWidthDp * metrics.density * 0.96f
+            if (availablePx <= 0f) return targetSp
+            val paint = TextPaint().apply {
+                this.typeface = typeface
+                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, targetSp, metrics)
+            }
+            val measured = paint.measureText(text)
+            if (measured <= availablePx || measured <= 0f) return targetSp
+            return (targetSp * (availablePx / measured)).coerceIn(minSp, targetSp)
+        }
+
+        private fun withAlpha(color: Int, alpha: Float): Int {
+            val a = (alpha.coerceIn(0f, 1f) * 255).roundToInt()
+            return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+        }
+
         private fun widgetSizeDp(
+            context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int
         ): Pair<Float, Float> {
             val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
-            val widths = listOf(
-                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0),
-                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
-            ).filter { it > 0 }
-            val heights = listOf(
-                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0),
-                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
-            ).filter { it > 0 }
-            // Prefer the larger reported size so the bitmap fills the real cell.
-            val width = widths.maxOrNull()?.toFloat() ?: 180f
-            val height = heights.maxOrNull()?.toFloat() ?: 110f
-            return width to height
+            val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            return WidgetLayoutMetrics.resolveWidgetSizeDp(
+                minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0),
+                maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0),
+                minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0),
+                maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0),
+                isLandscape = isLandscape
+            )
         }
     }
 }

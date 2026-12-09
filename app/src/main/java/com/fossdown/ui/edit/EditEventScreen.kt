@@ -224,7 +224,7 @@ fun EditEventScreen(
 
             Text("Also show remaining", style = MaterialTheme.typography.titleLarge)
             Text(
-                text = "Up to 2 extras (3 lines total) beside the title on the widget",
+                text = "Up to 2 extras (3 lines total) shown on the card and widget",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
